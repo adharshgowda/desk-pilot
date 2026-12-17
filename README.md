@@ -8,10 +8,6 @@ DeskPilote is a free, MIT-licensed desktop AI agent created by **[Adharsh Gowda]
 
 **[Download](#download)** · [Quick start](#quick-start) · [Key features](#key-features) · [Local commands](#local-commands) · [Choose a connection](#choose-a-connection) · [Build from source](#build-from-source)
 
-<p align="center">
-  <a href="https://adharshgowda.github.io/desk-pilot/#demo"><img src="docs/demo/deskpilote.gif" width="640" alt="DeskPilote desktop demo · 33 s"></a>
-</p>
-
 Built-in commands execute immediately on your machine with zero screenshot or cloud overhead, while visual requests route seamlessly to local vision models (**Ollama**, **MonstarX Studio**, **MiniCPM Live**) or cloud models (**Google Gemini Live**, **ChatGPT via Codex**, **OpenRouter**, **Vercel AI Gateway**, **DeepSeek**, **OpenAI Realtime**).
 
 <a id="download"></a>
@@ -28,16 +24,6 @@ Built-in commands execute immediately on your machine with zero screenshot or cl
 
 - Check **Tray → Check for Updates** or **Settings → Preferences** to update packaged Windows, macOS, and AppImage builds from [GitHub Releases](https://github.com/adharshgowda/desk-pilot/releases).
 - **Windows pointer tuning:** configure [Settings → Preferences → Pointer tolerance](docs/commands.md#gamepads-and-pointer-drift) (`Standard`, `Sensitive`, or `Controller`).
-
-## Preview recordings
-
-[![Shopping demo with captions](docs/demo/shopping-preview.jpg)](https://adharshgowda.github.io/desk-pilot/#demo)
-
-[**Shopping by voice · 0:33**](https://adharshgowda.github.io/desk-pilot/#demo)
-
-[![2048 to LibreOffice, Excalidraw and desktop wallpaper · 3:40](docs/demo/stargazing-preview.jpg)](https://adharshgowda.github.io/desk-pilot/#stargazing)
-
-[**Multi-app desktop workflow · 3:40**](https://adharshgowda.github.io/desk-pilot/#stargazing)
 
 <a id="quick-start"></a>
 

@@ -7,6 +7,7 @@ const { setTimeout: wait } = require("node:timers/promises");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "deskpilote-gallery-"));
 app.setPath("userData", dir);
 app.getPreferredSystemLanguages = () => ["en-US"];
+app.requestSingleInstanceLock = () => true;
 for (const name of [
   "OPENAI_API_KEY",
   "AI_GATEWAY_API_KEY",
@@ -63,10 +64,15 @@ app
   .whenReady()
   .then(async () => {
     nativeTheme.themeSource = "dark";
-    await wait(950);
-    const bar = BrowserWindow.getAllWindows().find((w) =>
-      w.webContents.getURL().endsWith("bar.html"),
-    );
+    let bar;
+    for (let i = 0; i < 50 && !bar; i++) {
+      await wait(150);
+      bar = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().endsWith("bar.html"),
+      );
+    }
+    if (!bar) throw Error("Could not find bar window.");
+    await wait(300);
     const run = (code) => bar.webContents.executeJavaScript(code);
     async function shot(name, code) {
       await run(code);
@@ -117,7 +123,7 @@ app
     console.log("Checkbox bounds in pixels", bounds);
     await shot(
       "command",
-      'closeSettings();displayModel("chatgpt","gpt-6.3-astra");input.value="When’s my design review?";refresh();input.blur()',
+      'closeSettings();displayModel("gemini","gemini-4-live");input.value="When’s my design review?";refresh();input.blur()',
     );
     nativeTheme.themeSource = "dark";
     await shot(

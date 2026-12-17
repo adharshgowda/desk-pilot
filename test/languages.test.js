@@ -219,7 +219,7 @@ test("translated contents links point to sections in the same guide", () => {
 });
 
 test("README animations and play previews link to their own players", () => {
-  for (const file of ["../../README.md", ...guides]) {
+  for (const file of guides) {
     const page = readFileSync(join(root, file), "utf8");
     assert.match(
       page,
