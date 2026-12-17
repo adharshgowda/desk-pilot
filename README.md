@@ -1,9 +1,5 @@
 [Guides in 74 languages](docs/languages/README.md) · [Documentation](docs/commands.md) · [Security](SECURITY.md) · [License](LICENSE)
 
-<p align="center">
-  <a href="https://adharshgowda.github.io/desk-pilot/"><img src="docs/banner.png" width="600" alt="DeskPilote"></a>
-</p>
-
 # DeskPilote
 
 **Control your desktop by voice or text — locally or with your choice of AI model.**
