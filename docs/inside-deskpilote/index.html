@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where the milliseconds go in DeskPilote · Engineering</title>
+<meta name="description" content="How DeskPilote handles desktop commands, streams audio and screen updates, and measures latency with Gemini Live, Whisper, MiniCPM, Ollama and MonstarX Studio.">
+<meta name="theme-color" content="#0a2464">
+<link rel="canonical" href="https://adharshgowda.github.io/desk-pilot/inside-deskpilote/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Where the milliseconds go in DeskPilote">
+<meta property="og:description" content="How DeskPilote handles desktop commands, streams audio and screen updates, and measures latency with Gemini Live, Whisper, MiniCPM, Ollama and MonstarX Studio.">
+<meta property="og:url" content="https://adharshgowda.github.io/desk-pilot/inside-deskpilote/">
+<meta property="og:image" content="https://adharshgowda.github.io/desk-pilot/inside-deskpilote/cover.png">
+<meta property="og:image:alt" content="Where the milliseconds go in DeskPilote">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.svg">
+<link rel="stylesheet" href="post.css">
+<script defer src="explorer.js"></script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"Where the milliseconds go in DeskPilote","description":"How DeskPilote handles desktop commands, streams audio and screen updates, and measures latency with Gemini Live, Whisper, MiniCPM, Ollama and MonstarX Studio.","author":{"@type":"Person","name":"Adharsh Gowda","url":"https://github.com/adharshgowda"},"datePublished":"2026-12-15","image":"https://adharshgowda.github.io/desk-pilot/inside-deskpilote/cover.png","url":"https://adharshgowda.github.io/desk-pilot/inside-deskpilote/","mainEntityOfPage":"https://adharshgowda.github.io/desk-pilot/inside-deskpilote/"}</script>
+</head>
+<body>
+<header>
+<nav aria-label="Site"><a class="brand" href="../"><img src="../icon.svg" width="32" height="32" alt="">DeskPilote</a><a href="https://github.com/adharshgowda/desk-pilot/tree/main/docs/inside-deskpilote">View source ↗</a></nav>
+<div class="mast"><div class="kicker">Engineering &nbsp; / &nbsp; Desktop AI</div><h1>Where the milliseconds go in DeskPilote</h1><div class="byline">Adharsh Gowda · Built with Gemini 4 Hydrogen · DeskPilote 0.7.0</div></div>
+</header>
+<main>
+<aside><nav aria-label="Article contents"><div class="kicker">In this post</div>
+<a href="#routing">Command routing</a>
+<a href="#scroll">Timing a scroll</a>
+<a href="#streaming">Live screen updates</a>
+<a href="#vision">Local vision</a>
+<a href="#minicpm">MiniCPM Live</a>
+<a href="#stop">Taking control</a>
+<a href="#next">What’s next</a>
+<a class="source" href="https://github.com/adharshgowda/desk-pilot/tree/main/docs/benchmarks">Get the data ↗</a></nav></aside>
+<article>
+<div class="lead"><p>Say <strong>“Scroll down.”</strong> Now say <strong>“Point to the mute button.”</strong></p>
+</div>
+<p>They sound like equally small requests. On desktop benchmarks, the first completes in about a third of a second after speech ends, while the second needs a screen image. Timed separately across seven controls in DeskPilote’s own interface, even the quickest local vision model took over a second.</p>
+<p>That difference shapes how <a href="https://github.com/adharshgowda/desk-pilot">DeskPilote</a> works. Created by <strong><a href="https://github.com/adharshgowda">Adharsh Gowda</a></strong> and built with <strong>Gemini 4 Hydrogen</strong>, DeskPilote is an open-source MIT-licensed desktop agent for Windows, macOS and Linux. Before contacting an AI model, DeskPilote checks whether your computer already has enough local information to complete the request.</p>
+<p>DeskPilote also separates deterministic UI shortcuts, offline speech recognition, interactive clarification, and streaming vision models so every layer stays predictable and interruptible the moment you move your mouse or start typing.</p>
+<h2 id="routing">First, decide what needs a screenshot</h2>
+<p>If you are reading a recipe or an article with full hands, you just want the page to move. Your browser is open and focused. No multimodal model needs to inspect what is on screen.</p>
+<p>Here is the whole action DeskPilote prepares for “scroll down” on a local voice connection.</p>
+<pre><code class="language-json">{ &quot;action&quot;: &quot;scroll&quot;, &quot;dy&quot;: 600 }
+</code></pre>
+<p>For a typed command, the <a href="https://github.com/adharshgowda/desk-pilot/blob/main/app/commands.js">command parser</a> produces that object immediately. For local speech, Whisper or Windows <code>System.Speech</code> transcribes the audio first. Once the transcript matches a built-in command, DeskPilote executes it locally with no screenshot and no cloud round-trip. The same fast path applies to launching Windows/Mac/Linux apps, folders, and shortcuts like <code>open whatsapp</code> or <code>open email</code>.</p>
+<p>“Point to the mute button” needs a picture. DeskPilote may know you are in a call window, yet it cannot guess where your app places the toolbar or whether that button is visible. On Ollama and MonstarX Studio connections, phrasing like that requests a single coordinate pair (<code>label</code>), preventing accidental clicks.</p>
+<figure><img src="routes.svg" alt="A typed command goes straight to the parser. Local speech goes through Whisper. Only a request that needs vision takes the screenshot route. Both paths meet at the desktop controller."></figure>
+<h3>What happens inside the app</h3>
+<p>The bar is a compact floating Electron window. Its renderer handles typed input, command history, microphone capture and screen capture. The <a href="https://github.com/adharshgowda/desk-pilot/blob/main/app/preload.js">preload bridge</a> enforces a narrow IPC channel to the main process. The <a href="https://github.com/adharshgowda/desk-pilot/blob/main/app/main.js">main process</a> owns sessions, reads encrypted credentials, dispatches local shortcuts or provider turns, prompts for clarification or Talk Back speech when needed, and validates desktop actions. A separate transparent overlay window draws markers, boxes and lines.</p>
+<p>DeskPilote normalizes coordinates from <code>[0, 0]</code> (top left) to <code>[1000, 1000]</code> (bottom right) across every model regardless of display resolution, mapping back to your primary display with OS DPI scaling accounted for.</p>
+<p>Platform execution uses native drivers: <a href="https://github.com/adharshgowda/desk-pilot/blob/main/app/native.js">Windows and Mac</a> call native OS APIs through Koffi (plus <code>SendInput</code> fallback and optional elevated launch on Windows), <a href="https://github.com/adharshgowda/desk-pilot/blob/main/app/linux.js">Linux</a> uses <code>xdotool</code> on X11, and <a href="https://github.com/adharshgowda/desk-pilot/blob/main/docs/linux.md">Omarchy/Hyprland</a> uses <code>grim</code> and compositor commands on one active display.</p>
+<p>When a proposed click overlaps the floating bar itself, DeskPilote temporarily hides the bar before dispatching input and restores it afterward without stealing focus. The tray and Quick Actions menu always remain reachable for immediate pause or exit.</p>
+<h2 id="scroll">How DeskPilote timed “scroll down”</h2>
+<p>Starting Whisper during the trailing speech pause lets the controller inspect scroll completion almost immediately. On Apple silicon tests, the median reached <strong>266 ms</strong> with ChatGPT connected and <strong>267 ms</strong> with Whisper alone (<a href="https://github.com/adharshgowda/desk-pilot/blob/main/docs/fast-voice.md#how-it-was-measured">see setup and raw scroll timings</a>).</p>
+<p>Earlier baseline runs on an Apple M3 Max (48 GB unified memory, macOS 27.2.1) fed a synthetic voice recording into the real local pipeline and measured validated scroll actions without external browser lag, verifying direction, magnitude, and zero image frames per command.</p>
+<p>The audio worklet streams 20 ms blocks. DeskPilote’s <a href="https://github.com/adharshgowda/desk-pilot/blob/main/app/speech.js">speech detector</a> retains a short prefix so initial syllables are preserved, and waits for 13 quiet blocks on the local path — making <strong>260 ms of the pause intentional</strong> so natural gaps inside sentences do not split commands prematurely.</p>
+<div class="scroll" role="region" tabindex="0" aria-label="Test results"><table>
+<thead>
+<tr>
+<th>Local Whisper test</th>
+<th align="right">First command</th>
+<th>Next five commands, in order</th>
+<th align="right">Warm median</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>First run</td>
+<td align="right">778 ms</td>
+<td>376, 364, 369, 363, 370 ms</td>
+<td align="right"><strong>369 ms</strong></td>
+</tr>
+<tr>
+<td>Repeat</td>
+<td align="right">404 ms</td>
+<td>311, 307, 309, 309, 319 ms</td>
+<td align="right"><strong>309 ms</strong></td>
+</tr>
+</tbody></table></div>
+<p>All twelve requests produced the expected scroll and used zero image frames. Subtracting the 260 ms speech pause from the warm median leaves roughly 109 ms for WAV encoding, transcription, and command dispatch.</p>
+<p>To establish a UI floor, repeated <code>label Hello</code> updates on a warm bar measured a median of <strong>7.7 ms</strong> (<code>10.1 ms</code> at p95) from submission to overlay DOM update (<a href="https://github.com/adharshgowda/desk-pilot/blob/main/docs/benchmarks/overlay.jsonl">samples</a>).</p>
+<h2 id="streaming">Can a model keep up with a changing screen?</h2>
+<p>While Codex / OpenAI Chat turns upload a voice clip and screenshot after a pause, <strong>Gemini Live</strong> streams 20 ms audio blocks continuously over WebSocket while a background <a href="https://github.com/adharshgowda/desk-pilot/blob/main/app/gemini.js">screen loop</a> samples the primary display up to once per second, deduplicates identical frames, and allows only one capture in flight at a time.</p>
+<h3>Screen changes mid-sentence</h3>
+<p>Starting on a blue test canvas, a synthetic voice prompt asked for a label showing the current background color while the canvas flipped to red halfway through speech (with both 400 × 300 JPEGs already in memory). Across four fresh sessions per route, all eight validated actions returned <strong>red</strong>, arriving after the clip ended.</p>
+<figure><img src="live.svg" alt="Eight observations of time from the end of a spoken command to the first validated Gemini Live action. The two routes overlap."></figure>
+<div class="scroll" role="region" tabindex="0" aria-label="Test results"><table>
+<thead>
+<tr>
+<th>Route</th>
+<th align="right">Connection median</th>
+<th align="right">After speech, median</th>
+<th align="right">After speech, range</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Gemini 4 Live via Google AI Studio</td>
+<td align="right">0.83 s</td>
+<td align="right"><strong>1.31 s</strong></td>
+<td align="right">0.91–1.58 s</td>
+</tr>
+<tr>
+<td>Gemini 3.8 Live via OpenRouter</td>
+<td align="right">3.47 s</td>
+<td align="right"><strong>1.16 s</strong></td>
+<td align="right">1.13–1.35 s</td>
+</tr>
+</tbody></table></div>
+<p>Connection time starts when DeskPilote opens the WebSocket and ends when the provider reports ready; the second timer measures from the final voiced block to the first validated action request (excluding OS input and reply speech). Keeping a live session open avoids reconnect setup delays on subsequent commands, while mic/screen sharing continues during silence (<a href="https://github.com/adharshgowda/desk-pilot/blob/main/docs/costs.md">cost estimates</a>).</p>
+<h3>Chained updates after an action</h3>
+<p>In a follow-up two-step benchmark where the screen switched from blue to red only after the first label action arrived, an early build once returned <strong>yellow</strong>. DeskPilote now attaches the fresh screenshot directly with Google tool results (and immediately prior to the result on OpenRouter), resolving the stale-state test (<code>blue</code>, then <code>red</code>) on both routes.</p>
+<h2 id="vision">Which local model found the button fastest?</h2>
+<p>Seven visible UI controls from DeskPilote’s screenshots (including tabs, settings icons, and a checkbox) were benchmarked after one warm-up request per model, timing from local server check through response validation while keeping hit counts exact against inclusive control bounds.</p>
+<figure><img src="pointing.svg" alt="Median time to return a point on seven DeskPilote screens, from 1.14 seconds for Qwen3-VL 2B to 4.94 seconds for 8B, with hit counts alongside."></figure>
+<div class="scroll" role="region" tabindex="0" aria-label="Test results"><table>
+<thead>
+<tr>
+<th>Local model</th>
+<th align="right">Median</th>
+<th align="right">Fastest to slowest</th>
+<th align="right">Hits</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Qwen3-VL 2B Instruct · Ollama</td>
+<td align="right"><strong>1.14 s</strong></td>
+<td align="right">1.07–1.16 s</td>
+<td align="right">7/7</td>
+</tr>
+<tr>
+<td>Gemma 3 4B · Ollama</td>
+<td align="right">1.58 s</td>
+<td align="right">1.41–1.65 s</td>
+<td align="right">1/7</td>
+</tr>
+<tr>
+<td>Qwen4 35B-A3B 4-bit · Studio</td>
+<td align="right">1.77 s</td>
+<td align="right">0.69–2.16 s</td>
+<td align="right">7/7</td>
+</tr>
+<tr>
+<td>Qwen3-VL 4B Instruct · Ollama</td>
+<td align="right">2.33 s</td>
+<td align="right">2.22–2.50 s</td>
+<td align="right">7/7</td>
+</tr>
+<tr>
+<td>Qwen3-VL 8B Instruct · Ollama</td>
+<td align="right">4.94 s</td>
+<td align="right">3.81–5.19 s</td>
+<td align="right">7/7</td>
+</tr>
+</tbody></table></div>
+<p><strong>Qwen3-VL 2B</strong> serves as the recommended Ollama starting point for local pointing. Shrinking screenshots to 480 pixels slowed the 2B run to 1.92 s median and dropped one target, so the benchmark preserves full captures (<a href="https://github.com/adharshgowda/desk-pilot/blob/main/docs/benchmarks/README.md">raw runs</a>).</p>
+<h3>Rescoring the checkbox fixture</h3>
+<p>Initial runs flagged 6/7 for Qwen models on <strong>Slower mouse movement</strong>. Measuring the exact screenshot pixels placed pixel rows <strong>664.44–698.44</strong> whereas the original box started at <strong>694</strong> — 30 pixels too low.</p>
+<figure><img src="checkbox.svg" alt="A magnified coordinate plot. The measured checkbox covers rows 664 to 697. The original scoring box started at row 694, below every Qwen prediction."></figure>
+<p>Fixing the rectangle in the <a href="https://github.com/adharshgowda/desk-pilot/blob/main/scripts/pointing.js">scorer</a> without altering saved predictions brought all Qwen variants to 7/7 (<code>npm run results</code>).</p>
+<section class="explorer" aria-labelledby="try-title" hidden>
+ <div class="kicker">Interactive figure</div>
+ <h3 id="try-title">Where did the model point?</h3>
+ <p>Pick a screenshot and a model. The blue dot is the saved answer. The green outline shows the target control.</p>
+ <div class="selectors">
+ <label>Target<select id="screen"><option value="0">Start listening button</option><option value="1">Permissions tab</option><option value="2" selected>Slower mouse movement checkbox</option><option value="3">Get a key link</option><option value="4">Skip for now button</option><option value="5">Settings sliders icon</option><option value="6">Stop button with the square icon</option></select></label>
+ <label>Model<select id="model"><option value="0">Qwen3-VL 2B</option><option value="1">Gemma 3 4B</option><option value="2">Qwen4 35B-A3B</option><option value="3">Qwen3-VL 4B</option><option value="4">Qwen3-VL 8B</option></select></label>
+ </div>
+ <output aria-live="polite" id="measured"></output>
+ <div class="canvas"><div id="sample"><img id="fixture" alt=""><span id="region"></span><span id="point"></span></div></div>
+ <script id="observations" type="application/json">[{"screen":"permissions","target":"Start listening button","box":[644,1039,884,1115],"width":960,"height":1190,"trials":[{"label":"Qwen3-VL 2B","screen":"permissions","ms":1164,"x":695,"y":1071,"original":true,"hit":true},{"label":"Gemma 3 4B","screen":"permissions","ms":1411,"x":480,"y":893,"original":false,"hit":false},{"label":"Qwen4 35B-A3B","screen":"permissions","ms":2158,"x":762,"y":1079,"original":true,"hit":true},{"label":"Qwen3-VL 4B","screen":"permissions","ms":2215,"x":760,"y":1072,"original":true,"hit":true},{"label":"Qwen3-VL 8B","screen":"permissions","ms":5066,"x":746,"y":1073,"original":true,"hit":true}]},{"screen":"connect","target":"Permissions tab","box":[348,196,613,262],"width":960,"height":1182,"trials":[{"label":"Qwen3-VL 2B","screen":"connect","ms":1154,"x":480,"y":219,"original":true,"hit":true},{"label":"Gemma 3 4B","screen":"connect","ms":1458,"x":480,"y":236,"original":true,"hit":true},{"label":"Qwen4 35B-A3B","screen":"connect","ms":1966,"x":477,"y":230,"original":true,"hit":true},{"label":"Qwen3-VL 4B","screen":"connect","ms":2333,"x":479,"y":225,"original":true,"hit":true},{"label":"Qwen3-VL 8B","screen":"connect","ms":4937,"x":479,"y":227,"original":true,"hit":true}]},{"screen":"preferences","target":"Slower mouse movement checkbox","box":[844,664,877,697],"width":960,"height":1070,"trials":[{"label":"Qwen3-VL 2B","screen":"preferences","ms":1074,"x":858,"y":678,"original":false,"hit":true},{"label":"Gemma 3 4B","screen":"preferences","ms":1490,"x":480,"y":535,"original":false,"hit":false},{"label":"Qwen4 35B-A3B","screen":"preferences","ms":1752,"x":860,"y":682,"original":false,"hit":true},{"label":"Qwen3-VL 4B","screen":"preferences","ms":2252,"x":861,"y":677,"original":false,"hit":true},{"label":"Qwen3-VL 8B","screen":"preferences","ms":5119,"x":858,"y":678,"original":false,"hit":true}]},{"screen":"gemini","target":"Get a key link","box":[750,463,884,490],"width":960,"height":1092,"trials":[{"label":"Qwen3-VL 2B","screen":"gemini","ms":1120,"x":792,"y":472,"original":true,"hit":true},{"label":"Gemma 3 4B","screen":"gemini","ms":1576,"x":595,"y":928,"original":false,"hit":false},{"label":"Qwen4 35B-A3B","screen":"gemini","ms":1805,"x":818,"y":475,"original":true,"hit":true},{"label":"Qwen3-VL 4B","screen":"gemini","ms":2426,"x":814,"y":473,"original":true,"hit":true},{"label":"Qwen3-VL 8B","screen":"gemini","ms":5192,"x":813,"y":473,"original":true,"hit":true}]},{"screen":"openrouter","target":"Skip for now button","box":[100,922,275,957],"width":960,"height":1052,"trials":[{"label":"Qwen3-VL 2B","screen":"openrouter","ms":1104,"x":168,"y":931,"original":true,"hit":true},{"label":"Gemma 3 4B","screen":"openrouter","ms":1652,"x":480,"y":684,"original":false,"hit":false},{"label":"Qwen4 35B-A3B","screen":"openrouter","ms":1772,"x":184,"y":943,"original":true,"hit":true},{"label":"Qwen3-VL 4B","screen":"openrouter","ms":2404,"x":171,"y":938,"original":true,"hit":true},{"label":"Qwen3-VL 8B","screen":"openrouter","ms":4104,"x":180,"y":939,"original":true,"hit":true}]},{"screen":"command","target":"Settings sliders icon","box":[768,67,800,98],"width":960,"height":232,"trials":[{"label":"Qwen3-VL 2B","screen":"command","ms":1142,"x":772,"y":80,"original":true,"hit":true},{"label":"Gemma 3 4B","screen":"command","ms":1600,"x":480,"y":151,"original":false,"hit":false},{"label":"Qwen4 35B-A3B","screen":"command","ms":685,"x":786,"y":87,"original":true,"hit":true},{"label":"Qwen3-VL 4B","screen":"command","ms":2496,"x":781,"y":80,"original":true,"hit":true},{"label":"Qwen3-VL 8B","screen":"command","ms":4104,"x":780,"y":81,"original":true,"hit":true}]},{"screen":"listening","target":"Stop button with the square icon","box":[750,49,818,116],"width":960,"height":334,"trials":[{"label":"Qwen3-VL 2B","screen":"listening","ms":1152,"x":770,"y":75,"original":true,"hit":true},{"label":"Gemma 3 4B","screen":"listening","ms":1598,"x":480,"y":200,"original":false,"hit":false},{"label":"Qwen4 35B-A3B","screen":"listening","ms":823,"x":785,"y":79,"original":true,"hit":true},{"label":"Qwen3-VL 4B","screen":"listening","ms":2293,"x":780,"y":79,"original":true,"hit":true},{"label":"Qwen3-VL 8B","screen":"listening","ms":3811,"x":780,"y":80,"original":true,"hit":true}]}]</script>
+</section><h2 id="minicpm">Can one local model listen and watch?</h2>
+<p><strong>MiniCPM-o 4.5</strong> accepts 16 kHz audio alongside one JPEG per second locally, answering continuously while receiving media. Six eight-second trials switched a 512 × 360 colored circle two seconds into the prompt “What color is the big circle now? Answer with one word.” Timing reflects the first nonempty text output rather than a desktop action call.</p>
+<div class="scroll" role="region" tabindex="0" aria-label="Test results"><table>
+<thead>
+<tr>
+<th>MiniCPM session</th>
+<th align="right">Ready</th>
+<th align="right">First text, median</th>
+<th align="right">Peak server RSS</th>
+<th align="right">After disconnect</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>First connection</td>
+<td align="right">2.42 s</td>
+<td align="right">1.50 s</td>
+<td align="right">—</td>
+<td align="right">—</td>
+</tr>
+<tr>
+<td>Weights warm</td>
+<td align="right">0.99 s</td>
+<td align="right">1.31 s</td>
+<td align="right">11.47 GiB</td>
+<td align="right">7.93 GiB</td>
+</tr>
+<tr>
+<td>Memory Saver</td>
+<td align="right">4.85 s</td>
+<td align="right">1.35 s</td>
+<td align="right">9.89 GiB</td>
+<td align="right">146 MiB</td>
+</tr>
+<tr>
+<td>Memory Saver repeat</td>
+<td align="right">4.30 s</td>
+<td align="right">1.41 s</td>
+<td align="right">10.10 GiB</td>
+<td align="right">164 MiB</td>
+</tr>
+</tbody></table></div>
+<p>All four sessions detected 6/6 changes cleanly. Standard mode keeps ~8 GiB warm for fast reconnects, whereas Memory Saver uses quantized KV caches and unloads on disconnect. For full UI actions offline, Whisper + Ollama or Studio remains the recommended path; for Qwen4 35B, SSD-backed presets trade extra latency (<strong>16.15 s</strong> median) for tight RAM budgets.</p>
+<h2 id="stop">What happens when you take over?</h2>
+<p>While a model thinks or runs actions, DeskPilote monitors user input. Moving the pointer past the tolerance threshold, pressing keys, or focusing the bar immediately cancels an active turn.</p>
+<p>To avoid race conditions when a late model reply arrives just after pressing <strong>Stop</strong>, DeskPilote bumps an internal session counter on every cancellation. Pending captures and tool callbacks re-check that counter before applying anything to the screen.</p>
+<p>Every action batch also passes strict schema and range checks (at most eight actions per batch) before hitting OS input drivers (<a href="https://github.com/adharshgowda/desk-pilot/blob/main/SECURITY.md">privacy &amp; security model</a>).</p>
+<h2 id="next">What’s next</h2>
+<p>Next benchmarks focus on dynamic UI race tests (menus appearing mid-sentence) and end-to-end verification across Windows, macOS and Linux environments — pairing fast local shortcuts (<code>System.Speech</code>, Whisper, app discovery, clarification prompts) with visual fallback only when needed.</p>
+<h3>Try it on your machine</h3>
+<p><a href="https://github.com/adharshgowda/desk-pilot/releases/latest">Download DeskPilote</a> · <a href="https://github.com/adharshgowda/desk-pilot/blob/main/docs/local.md">Set up a local model</a> · <a href="https://github.com/adharshgowda/desk-pilot/blob/main/docs/latency.md">Read the test methods</a></p>
+<p>From a checkout with Node.js 24, the first three commands below work offline without any model:</p>
+<pre><code class="language-sh">npm ci
+npm run check
+npm run results
+npm run smoke
+npm run test:local -- whisper
+npm run test:local -- ollama qwen3-vl:2b-instruct
+npm run test:local -- studio
+npm run test:local -- minicpm
+</code></pre>
+<p><a href="https://github.com/adharshgowda/desk-pilot/blob/main/docs/latency.md#run-it-yourself">Gemini tests</a> make live API calls; local suites keep API keys unset. Feedback and benchmark reports are welcome on <a href="https://github.com/adharshgowda/desk-pilot/issues">GitHub Issues</a>.</p>
+
+</article>
+</main>
+<footer><a class="brand" href="../"><img src="../icon.svg" width="32" height="32" alt="">DeskPilote</a><a href="https://github.com/adharshgowda/desk-pilot/releases/latest">Download DeskPilote ↓</a><a href="#top">Back to top ↑</a></footer>
+</body>
+</html>
